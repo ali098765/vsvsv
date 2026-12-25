@@ -37,22 +37,24 @@ jobs:
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
-          # Accept all Android SDK licenses non-interactively (ignore SIGPIPE from yes)
-          set +o pipefail
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          set -o pipefail
+          # Accept all Android SDK licenses non-interactively without SIGPIPE
+          printf 'y\n%.0s' $(seq 1 30) | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
 
-          # Install platform-tools and matching SDK/build-tools packages when listed
+          # Install platform-tools and resolve SDK/build-tools from a temp file (no pipe exit errors)
           "$SDKMANAGER" --install "platform-tools" || true
-          SDK_LIST="$("$SDKMANAGER" --list 2>/dev/null || true)"
-          PLATFORM_PKG="$(echo "$SDK_LIST" | awk '/^[[:space:]]*platforms;android-37/ {print $1; exit}')"
+          TMP_LIST="$(mktemp)"
+          trap 'rm -f "$TMP_LIST"' EXIT
+          "$SDKMANAGER" --list > "$TMP_LIST" 2>/dev/null || true
+
+          PLATFORM_PKG="$(awk '/^[[:space:]]*platforms;android-37/ {print $1; exit}' "$TMP_LIST" || true)"
           if [ -n "$PLATFORM_PKG" ]; then
             echo "Installing $PLATFORM_PKG"
             "$SDKMANAGER" --install "$PLATFORM_PKG"
           else
             echo "platforms;android-37 not pre-listed; Gradle will download it automatically if available."
           fi
-          BUILD_TOOLS_PKG="$(echo "$SDK_LIST" | awk '/^[[:space:]]*build-tools;3[67]\./ {print $1}' | sort -V | tail -n 1)"
+
+          BUILD_TOOLS_PKG="$(awk '/^[[:space:]]*build-tools;3[67]\./ {print $1}' "$TMP_LIST" | sort -V | tail -n 1 || true)"
           if [ -n "$BUILD_TOOLS_PKG" ]; then
             echo "Installing $BUILD_TOOLS_PKG"
             "$SDKMANAGER" --install "$BUILD_TOOLS_PKG"
