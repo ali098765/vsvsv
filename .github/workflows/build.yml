@@ -27,25 +27,35 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install required Android SDK components
+      - name: Configure preinstalled Android SDK and accept licenses
         shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools"
-          PLATFORM_PKG=$(sdkmanager --list | awk '/^[[:space:]]*platforms;android-37/ {print $1; exit}')
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          # Accept all Android SDK licenses non-interactively (ignore SIGPIPE from yes)
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          # Install platform-tools and matching SDK/build-tools packages when listed
+          "$SDKMANAGER" --install "platform-tools" || true
+          SDK_LIST="$("$SDKMANAGER" --list 2>/dev/null || true)"
+          PLATFORM_PKG="$(echo "$SDK_LIST" | awk '/^[[:space:]]*platforms;android-37/ {print $1; exit}')"
           if [ -n "$PLATFORM_PKG" ]; then
             echo "Installing $PLATFORM_PKG"
-            sdkmanager "$PLATFORM_PKG"
+            "$SDKMANAGER" --install "$PLATFORM_PKG"
           else
-            echo "platforms;android-37 package not pre-listed; Gradle will resolve SDK automatically if available."
+            echo "platforms;android-37 not pre-listed; Gradle will download it automatically if available."
           fi
-          BUILD_TOOLS_PKG=$(sdkmanager --list | awk '/^[[:space:]]*build-tools;3[67]\./ {print $1}' | sort -V | tail -n 1)
+          BUILD_TOOLS_PKG="$(echo "$SDK_LIST" | awk '/^[[:space:]]*build-tools;3[67]\./ {print $1}' | sort -V | tail -n 1)"
           if [ -n "$BUILD_TOOLS_PKG" ]; then
             echo "Installing $BUILD_TOOLS_PKG"
-            sdkmanager "$BUILD_TOOLS_PKG"
+            "$SDKMANAGER" --install "$BUILD_TOOLS_PKG"
           fi
 
       - name: Prepare ephemeral debug keystore (no secret required)
